@@ -23,7 +23,8 @@ if groq_api_base is None:
 
 class ChatBot:
     def __init__(self):
-        self.prompts = []
+        self.system_message = {"role": "system", "content": "You are a helpful assistant. You are helping the user named Shamnad"}
+        self.prompts = [self.system_message]
         self.total_tokens = 0
         self.client = OpenAI(api_key=groq_api_key, base_url=groq_api_base)
 
@@ -43,14 +44,28 @@ class ChatBot:
                         content += chunk.choices[0].delta.content
         print()  # Print a newline after the response is complete
         if chunk.usage:
-            print('hi')
             self.total_tokens += chunk.usage.total_tokens
         self.prompts.append({"role": "assistant", "content": content})
         return content
 
+    def trim_messages(self, max_limit = 4):
+
+        if len(self.prompts) <= max_limit:
+            return  # No trimming needed if the number of messages is within the limit
+
+        print("Trimming chat history to the last 4 messages to stay within token limits.")
+
+        system_messages = [msg for msg in self.prompts if msg["role"] == "system"]
+        normal_messages = [msg for msg in self.prompts if msg["role"] != "system"]
+
+        trimmed_messages = normal_messages[-max_limit:]  # Keep only the last 4 normal messages
+
+        self.prompts = [*system_messages, *trimmed_messages]  # Combine system messages with trimmed normal messages
+
     def ask(self, prompt):
         self.prompts.append({"role": "user", "content": prompt})
         response = self.bot()
+        self.trim_messages()
         return response
 
     def reset(self):
@@ -66,7 +81,7 @@ class ChatBot:
 
             limit = 10
 
-            if self.total_tokens > 400:
+            if self.total_tokens > 40000:
                 print(f"Your prompt exceeds the maximum token limit of today. Please shorten your input.")
                 break
 
