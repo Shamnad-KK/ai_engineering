@@ -27,6 +27,8 @@ class ChatBot:
         self.prompts = [self.system_message]
         self.total_tokens = 0
         self.client = OpenAI(api_key=groq_api_key, base_url=groq_api_base)
+        self.iteration = 0
+        self.summarization_limit = 5  # Number of messages to summarize
 
     def bot(self):
         # response = self.client.chat.completions.create(model="openai/gpt-oss-20b", messages= self.prompts)
@@ -48,36 +50,73 @@ class ChatBot:
         self.prompts.append({"role": "assistant", "content": content})
         return content
 
-    def trim_messages(self, max_limit = 4):
+    def summarize_conversation(self):
+        if self.iteration % self.summarization_limit != 0:
+            return
+        if self.iteration % self.summarization_limit == 0:
 
-        if len(self.prompts) <= max_limit:
-            return  # No trimming needed if the number of messages is within the limit
+            system_messages = [msg for msg in self.prompts if msg["role"] == "system"]
+            normal_messages = [msg for msg in self.prompts if msg["role"] != "system"]
+            
+            early_messages, last_messages = normal_messages[0:self.summarization_limit], normal_messages[-self.summarization_limit:]
 
-        print("Trimming chat history to the last 4 messages to stay within token limits.")
+            print("Summarizing the conversation to maintain context and reduce token usage...")
 
-        system_messages = [msg for msg in self.prompts if msg["role"] == "system"]
-        normal_messages = [msg for msg in self.prompts if msg["role"] != "system"]
+            print("Early Messages:", early_messages)
 
-        trimmed_messages = normal_messages[-max_limit:]  # Keep only the last 4 normal messages
 
-        self.prompts = [*system_messages, *trimmed_messages]  # Combine system messages with trimmed normal messages
+            print()
+
+            summarized_response = self.client.chat.completions.create(model="openai/gpt-oss-20b", 
+                messages= [{
+            "role": "system",
+            "content": """
+            You are a conversation summarization assistant.
+
+            Summarize the conversation while preserving:
+            - Important user requirements
+            - Preferences
+            - Decisions and conclusions
+            - Important facts
+            - Unresolved questions
+
+            Remove repetitive and irrelevant information.
+            Do not invent information.
+            Make the summary concise, short and clear, focusing only on the key points of the conversation.
+            """
+        }, *early_messages],)
+
+            print()
+
+            print("Summarized Response:", summarized_response.choices[0].message.content)
+
+            summary_content = {"role": "system", "content": f'''This is a summary of the last {self.summarization_limit} messages: {summarized_response.choices[0].message.content}'''}
+            trimmed_messages = [summary_content, *last_messages]
+            
+            self.prompts = [*system_messages, *trimmed_messages]  # Combine system messages with trimmed normal messages
+
+            print("Conversation summarized to maintain context and reduce token usage.")
+
+            print(self.prompts)
 
     def ask(self, prompt):
         self.prompts.append({"role": "user", "content": prompt})
         response = self.bot()
-        self.trim_messages()
         return response
 
     def reset(self):
         self.prompts.clear()
+        self.prompts.append(self.system_message)
         print("Chat history cleared. You can start a new conversation.")
 
     def chat(self):
         while True:
+            self.iteration += 1
+            self.summarize_conversation()
             prompt = input('Ask something: ')
             encoding = AutoTokenizer.from_pretrained("openai/gpt-oss-20b")
-            token_count = len(encoding.encode(prompt))
-            print(f'Prompt Token count: {token_count}')
+            prompt_token_count = len(encoding.encode(prompt))
+            print(f'Prompt Token count: {prompt_token_count}')
 
             limit = 10
 
@@ -85,7 +124,7 @@ class ChatBot:
                 print(f"Your prompt exceeds the maximum token limit of today. Please shorten your input.")
                 break
 
-            if token_count > limit:
+            if prompt_token_count > limit:
                 print(f"Your prompt exceeds the maximum token limit of {limit}. Please shorten your input.")
                 continue
 
