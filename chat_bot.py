@@ -23,9 +23,12 @@ if groq_api_base is None:
 
 class ChatBot:
     def __init__(self):
-        self.prompts = []
+        self.system_message = {"role": "system", "content": "You are a helpful assistant. You are helping the user named Shamnad"}
+        self.prompts = [self.system_message]
         self.total_tokens = 0
         self.client = OpenAI(api_key=groq_api_key, base_url=groq_api_base)
+        self.iteration = 0
+        self.summarization_limit = 5  # Number of messages to summarize
 
     def bot(self):
         # response = self.client.chat.completions.create(model="openai/gpt-oss-20b", messages= self.prompts)
@@ -43,10 +46,58 @@ class ChatBot:
                         content += chunk.choices[0].delta.content
         print()  # Print a newline after the response is complete
         if chunk.usage:
-            print('hi')
             self.total_tokens += chunk.usage.total_tokens
         self.prompts.append({"role": "assistant", "content": content})
         return content
+
+    def summarize_conversation(self):
+        if self.iteration % self.summarization_limit != 0:
+            return
+        if self.iteration % self.summarization_limit == 0:
+
+            system_messages = [msg for msg in self.prompts if msg["role"] == "system"]
+            normal_messages = [msg for msg in self.prompts if msg["role"] != "system"]
+            
+            early_messages, last_messages = normal_messages[0:self.summarization_limit], normal_messages[-self.summarization_limit:]
+
+            print("Summarizing the conversation to maintain context and reduce token usage...")
+
+            print("Early Messages:", early_messages)
+
+
+            print()
+
+            summarized_response = self.client.chat.completions.create(model="openai/gpt-oss-20b", 
+                messages= [{
+            "role": "system",
+            "content": """
+            You are a conversation summarization assistant.
+
+            Summarize the conversation while preserving:
+            - Important user requirements
+            - Preferences
+            - Decisions and conclusions
+            - Important facts
+            - Unresolved questions
+
+            Remove repetitive and irrelevant information.
+            Do not invent information.
+            Make the summary concise, short and clear, focusing only on the key points of the conversation.
+            """
+        }, *early_messages],)
+
+            print()
+
+            print("Summarized Response:", summarized_response.choices[0].message.content)
+
+            summary_content = {"role": "system", "content": f'''This is a summary of the last {self.summarization_limit} messages: {summarized_response.choices[0].message.content}'''}
+            trimmed_messages = [summary_content, *last_messages]
+            
+            self.prompts = [*system_messages, *trimmed_messages]  # Combine system messages with trimmed normal messages
+
+            print("Conversation summarized to maintain context and reduce token usage.")
+
+            print(self.prompts)
 
     def ask(self, prompt):
         self.prompts.append({"role": "user", "content": prompt})
@@ -55,22 +106,25 @@ class ChatBot:
 
     def reset(self):
         self.prompts.clear()
+        self.prompts.append(self.system_message)
         print("Chat history cleared. You can start a new conversation.")
 
     def chat(self):
         while True:
+            self.iteration += 1
+            self.summarize_conversation()
             prompt = input('Ask something: ')
             encoding = AutoTokenizer.from_pretrained("openai/gpt-oss-20b")
-            token_count = len(encoding.encode(prompt))
-            print(f'Prompt Token count: {token_count}')
+            prompt_token_count = len(encoding.encode(prompt))
+            print(f'Prompt Token count: {prompt_token_count}')
 
             limit = 10
 
-            if self.total_tokens > 400:
+            if self.total_tokens > 40000:
                 print(f"Your prompt exceeds the maximum token limit of today. Please shorten your input.")
                 break
 
-            if token_count > limit:
+            if prompt_token_count > limit:
                 print(f"Your prompt exceeds the maximum token limit of {limit}. Please shorten your input.")
                 continue
 
