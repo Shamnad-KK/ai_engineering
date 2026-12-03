@@ -27,8 +27,9 @@ class ChatBot:
         self.prompts = [self.system_message]
         self.total_tokens = 0
         self.client = OpenAI(api_key=groq_api_key, base_url=groq_api_base)
-        self.iteration = 0
-        self.summarization_limit = 5  # Number of messages to summarize
+        self.summary = None  # Running summary of older messages
+        self.context_limit = 15  # Summarize when there are more than this many user/assistant messages
+        self.keep_recent = 4  # Number of most recent messages kept as they are (keep it even)
 
     def bot(self):
         # response = self.client.chat.completions.create(model="openai/gpt-oss-20b", messages= self.prompts)
@@ -51,53 +52,66 @@ class ChatBot:
         return content
 
     def summarize_conversation(self):
-        if self.iteration % self.summarization_limit != 0:
+        normal_messages = [msg for msg in self.prompts if msg["role"] != "system"]
+        if len(normal_messages) <= self.context_limit:
             return
-        if self.iteration % self.summarization_limit == 0:
 
-            system_messages = [msg for msg in self.prompts if msg["role"] == "system"]
-            normal_messages = [msg for msg in self.prompts if msg["role"] != "system"]
-            
-            early_messages, last_messages = normal_messages[0:self.summarization_limit], normal_messages[-self.summarization_limit:]
+        early_messages = normal_messages[:-self.keep_recent] # Take all messages except the last 4 messages
+        last_messages = normal_messages[-self.keep_recent:] # Take the last 4 messages
 
-            print("Summarizing the conversation to maintain context and reduce token usage...")
+        # Turn the messages into plain text so the model summarizes them instead of replying to the last question
+        transcript = "\n".join(f"{msg['role'].capitalize()}: {msg['content']}" for msg in early_messages)
 
-            print("Early Messages:", early_messages)
+        print()
 
+        print(f"Transcript of the conversation to be summarized: {transcript}")
 
-            print()
+        print()
 
-            summarized_response = self.client.chat.completions.create(model="openai/gpt-oss-20b", 
-                messages= [{
+        # Put the previous summary in the same message so old and new parts merge into one summary
+        request = ""
+        if self.summary:
+            request += f"Summary of the conversation before this transcript:\n{self.summary}\n\n"
+        request += f"Conversation transcript:\n{transcript}\n\nWrite one updated summary of the whole conversation."
+
+        print("Summarizing the conversation to maintain context and reduce token usage...")
+
+        print("Early Messages:", early_messages)
+
+        print()
+
+        summarized_response = self.client.chat.completions.create(model="openai/gpt-oss-20b",
+            messages= [{
             "role": "system",
             "content": """
-            You are a conversation summarization assistant.
+            You are a conversation summarization assistant. You will be given a transcript of a
+            conversation between a user and an assistant, and possibly a summary of what came before it.
+            Do not answer or continue the conversation. Only write a summary of it.
 
-            Summarize the conversation while preserving:
-            - Important user requirements
-            - Preferences
-            - Decisions and conclusions
-            - Important facts
-            - Unresolved questions
+            The summary will replace the conversation as the assistant's memory, so keep:
+            - Facts about the user (name, location, background, plans)
+            - The user's preferences and instructions to the assistant (for example, how to reply)
+            - Questions the user asked and the key answers given
+            - Decisions, conclusions and unresolved questions
 
-            Remove repetitive and irrelevant information.
-            Do not invent information.
-            Make the summary concise, short and clear, focusing only on the key points of the conversation.
+            Reduce long assistant answers to one line about what was covered.
+            Merge the previous summary, if given, with the new transcript into one summary.
+            Do not invent information. Write in the third person, as short bullet points.
             """
-        }, *early_messages],)
+        }, {"role": "user", "content": request}],)
 
-            print()
+        print()
 
-            print("Summarized Response:", summarized_response.choices[0].message.content)
+        self.summary = summarized_response.choices[0].message.content
 
-            summary_content = {"role": "system", "content": f'''This is a summary of the early {self.summarization_limit} messages: {summarized_response.choices[0].message.content}'''}
-            trimmed_messages = [summary_content, *last_messages]
-            
-            self.prompts = [*system_messages, *trimmed_messages]  # Combine system messages with trimmed normal messages
+        print("Summarized Response:", self.summary)
 
-            print("Conversation summarized to maintain context and reduce token usage.")
+        summary_content = {"role": "system", "content": f"This is a summary of the earlier conversation: {self.summary}"}
 
-            print(self.prompts)
+        # Only one summary is ever kept: the original system message, the latest summary, then the recent messages
+        self.prompts = [self.system_message, summary_content, *last_messages]
+
+        print("Conversation summarized to maintain context and reduce token usage.")
 
     def ask(self, prompt):
         self.prompts.append({"role": "user", "content": prompt})
@@ -107,25 +121,25 @@ class ChatBot:
     def reset(self):
         self.prompts.clear()
         self.prompts.append(self.system_message)
+        self.summary = None
         print("Chat history cleared. You can start a new conversation.")
 
     def chat(self):
         while True:
-            self.iteration += 1
             self.summarize_conversation()
             prompt = input('Ask something: ')
             encoding = AutoTokenizer.from_pretrained("openai/gpt-oss-20b")
             prompt_token_count = len(encoding.encode(prompt))
             print(f'Prompt Token count: {prompt_token_count}')
 
-            limit = 10
+            prompt_limit = 100
 
             if self.total_tokens > 40000:
                 print(f"Your prompt exceeds the maximum token limit of today. Please shorten your input.")
                 break
 
-            if prompt_token_count > limit:
-                print(f"Your prompt exceeds the maximum token limit of {limit}. Please shorten your input.")
+            if prompt_token_count > prompt_limit:
+                print(f"Your prompt exceeds the maximum token limit of {prompt_limit}. Please shorten your input.")
                 continue
 
             if prompt.lower() == 'exit':
@@ -141,6 +155,7 @@ class ChatBot:
 
             print(f'Bot: {response}')
             print(f'Total Tokens Used: {self.total_tokens}')
+            print()
 
 if __name__ == "__main__":
     chat_bot = ChatBot()
