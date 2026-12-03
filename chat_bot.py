@@ -29,6 +29,7 @@ class ChatBot:
         self.client = OpenAI(api_key=groq_api_key, base_url=groq_api_base)
         self.iteration = 0
         self.summarization_limit = 5  # Number of messages to summarize
+        self.context_limit = 15
 
     def bot(self):
         # response = self.client.chat.completions.create(model="openai/gpt-oss-20b", messages= self.prompts)
@@ -51,9 +52,9 @@ class ChatBot:
         return content
 
     def summarize_conversation(self):
-        if self.iteration % self.summarization_limit != 0:
+        if self.iteration % self.context_limit != 0:
             return
-        if self.iteration % self.summarization_limit == 0:
+        if self.iteration % self.context_limit == 0:
 
             system_messages = [msg for msg in self.prompts if msg["role"] == "system"]
             normal_messages = [msg for msg in self.prompts if msg["role"] != "system"]
@@ -118,14 +119,14 @@ class ChatBot:
             prompt_token_count = len(encoding.encode(prompt))
             print(f'Prompt Token count: {prompt_token_count}')
 
-            limit = 10
+            prompt_limit = 100
 
             if self.total_tokens > 40000:
                 print(f"Your prompt exceeds the maximum token limit of today. Please shorten your input.")
                 break
 
-            if prompt_token_count > limit:
-                print(f"Your prompt exceeds the maximum token limit of {limit}. Please shorten your input.")
+            if prompt_token_count > prompt_limit:
+                print(f"Your prompt exceeds the maximum token limit of {prompt_limit}. Please shorten your input.")
                 continue
 
             if prompt.lower() == 'exit':
