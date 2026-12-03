@@ -90,7 +90,7 @@ class ChatBot:
 
             print("Summarized Response:", summarized_response.choices[0].message.content)
 
-            summary_content = {"role": "system", "content": f'''This is a summary of the last {self.summarization_limit} messages: {summarized_response.choices[0].message.content}'''}
+            summary_content = {"role": "system", "content": f'''This is a summary of the early {self.summarization_limit} messages: {summarized_response.choices[0].message.content}'''}
             trimmed_messages = [summary_content, *last_messages]
             
             self.prompts = [*system_messages, *trimmed_messages]  # Combine system messages with trimmed normal messages
